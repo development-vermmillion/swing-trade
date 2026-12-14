@@ -73,6 +73,17 @@ export const DEFAULT_CONFIG = {
   marketCloseIst: '15:45',   // Yahoo bars dated today are ignored before this IST time (session not final)
   volumeMismatchPct: 0.02,   // Re-fetch Yahoo history if the last bar's volume differs from Bhavcopy by >2%
   fetchConcurrency: 6,
+  archiveConcurrency: 3,     // Parallel NSE archive downloads in `npm run history` (NSE throttles bursts)
+  researchIndexNames: ['Nifty 500', 'Nifty Smallcap 100'], // Extra index closes stored by `npm run history`
+
+  // Research backtest (`npm run research`)
+  researchUniverse: 'midsmall250', // Default list for `npm run history`: Midcap 150 + Smallcap 100 (~250)
+  researchYears: 3,
+  researchOosFraction: 0.4,  // Last 40% of the signal window is held out as out-of-sample
+  buyStopBufferPct: 0.001,   // Buy-stop trigger = pivot high * (1 + 0.1%)
+  buyStopValidDays: 3,       // Buy-stop after a confirmed signal stays live for 3 sessions
+  rsLookback: 63,            // ~3 months: stock return must beat the benchmark index over this window
+  minRsRating: 70,           // RS rating (0-99 percentile of 3/6/9/12-month weighted return) filter
   requestTimeoutMs: 15000,
 
   // Paths
@@ -80,3 +91,16 @@ export const DEFAULT_CONFIG = {
   reportsDir: path.join(ROOT_DIR, 'reports'),
 };
 
+
+// Looser rule set reported next to the strict one in backtests (more signals, lower quality bar)
+export const BALANCED_CONFIG = {
+  ...DEFAULT_CONFIG,
+  maxContractionPct: 0.085,
+  maxVolDryRatio: 0.75,
+  maxExtFromSma50Pct: 0.08,
+  maxRunFrom30dLowPct: 0.14,
+  maxRunFrom60dLowPct: 0.24,
+  minCloseStrength: 0.55,
+  minDeliveryPct: 50,
+  minDeliverySpike: 1.3,
+};

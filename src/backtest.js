@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from './config.js';
+import { BALANCED_CONFIG, DEFAULT_CONFIG } from './config.js';
 import { loadScanInputs, openDatabase } from './db/database.js';
 import { runHistoricalBacktest } from './engine/backtester.js';
 import { renderTable } from './utils/table.js';
@@ -17,18 +17,6 @@ function parseArgs(argv) {
   }
   return { holdDays, lookbackDays };
 }
-
-const BALANCED_CONFIG = {
-  ...DEFAULT_CONFIG,
-  maxContractionPct: 0.085,
-  maxVolDryRatio: 0.75,
-  maxExtFromSma50Pct: 0.08,
-  maxRunFrom30dLowPct: 0.14,
-  maxRunFrom60dLowPct: 0.24,
-  minCloseStrength: 0.55,
-  minDeliveryPct: 50,
-  minDeliverySpike: 1.3,
-};
 
 const SUMMARY_COLUMNS = [
   { key: 'name', label: 'Profile', align: 'left' },

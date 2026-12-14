@@ -14,8 +14,6 @@ export function simulateTrade(candles, signalIdx, signal, config, holdDays = con
   }
 
   const slip = config.slippagePct ?? 0;
-  const costPct = (config.roundTripCostPct ?? 0) * 100;
-
   const entryBar = candles[signalIdx + 1];
   const gapPct = (entryBar.open - signal.close) / signal.close;
 
@@ -24,24 +22,50 @@ export function simulateTrade(candles, signalIdx, signal, config, holdDays = con
   }
 
   // Stop stays at the signal-day level; entry, targets and size use the actual next-day open
-  const stopLoss = signal.stopLoss;
-  const entryPrice = entryBar.open * (1 + slip);
-  if (entryBar.open <= stopLoss) {
+  if (entryBar.open <= signal.stopLoss) {
     return { status: 'SKIP_GAPDOWN_SL', gapPct };
   }
+  const res = simulateFromEntry(
+    candles,
+    { signalIdx, entryIdx: signalIdx + 1, entryPrice: entryBar.open * (1 + slip), stopLoss: signal.stopLoss },
+    config,
+    holdDays
+  );
+  if (res.status !== 'TRADED') return { ...res, gapPct };
+  return { ...res, symbol: signal.symbol, signalDate: signal.date };
+}
+
+/**
+ * Manage a position from its fill on bar `entryIdx` at `entryPrice` (slippage included).
+ *
+ * `intrabarFill` marks a buy-stop that filled during the bar rather than at its open: on that bar
+ * the low may have come after the fill, so a low at or below the stop counts as a stop-out, while
+ * targets are only checked from the next bar (we cannot tell if the high came after the fill).
+ * The time exit is the close of bar `signalIdx + holdDays` (or `entryIdx + holdDays - 1` if later).
+ */
+export function simulateFromEntry(
+  candles,
+  { signalIdx, entryIdx, entryPrice, stopLoss, intrabarFill = false },
+  config,
+  holdDays = config.holdDays ?? 10
+) {
+  const slip = config.slippagePct ?? 0;
+  const costPct = (config.roundTripCostPct ?? 0) * 100;
+  const entryBar = candles[entryIdx];
 
   const riskPerShare = entryPrice - stopLoss;
+  if (!(riskPerShare > 0)) return { status: 'SKIP_GAPDOWN_SL' };
   const qty = Math.min(
     Math.floor(config.riskPerTrade / riskPerShare),
     Math.floor((config.capital * config.maxAllocationPct) / entryPrice)
   );
   if (!(qty > 0) || (config.minQtyForTrade > 0 && qty < config.minQtyForTrade)) {
-    return { status: 'SKIP_NO_QTY', gapPct };
+    return { status: 'SKIP_NO_QTY' };
   }
 
   const target1 = entryPrice * (1 + config.target1Pct);
   const target2 = entryPrice * (1 + config.target2Pct);
-  const endIdx = Math.min(candles.length - 1, signalIdx + holdDays);
+  const endIdx = Math.min(candles.length - 1, Math.max(signalIdx + holdDays, entryIdx + holdDays - 1));
   const pct = (px) => ((px - entryPrice) / entryPrice) * 100;
 
   let hitT1 = false;
@@ -49,12 +73,12 @@ export function simulateTrade(candles, signalIdx, signal, config, holdDays = con
   let exitIdx = endIdx;
   let outcome = null;
 
-  for (let j = signalIdx + 1; j <= endIdx; j++) {
+  for (let j = entryIdx; j <= endIdx; j++) {
     const bar = candles[j];
     const activeSl = hitT1 ? entryPrice : stopLoss;
 
-    // Gap below the active stop at the open (skip on the entry bar: entry is at this open)
-    if (j > signalIdx + 1 && bar.open <= activeSl) {
+    // Gap below the active stop at the open (skip on the entry bar: entry is at or after this open)
+    if (j > entryIdx && bar.open <= activeSl) {
       exitPrice = bar.open * (1 - slip);
       exitIdx = j;
       outcome = hitT1 ? 'T1+BE' : 'SL_HIT';
@@ -68,6 +92,8 @@ export function simulateTrade(candles, signalIdx, signal, config, holdDays = con
       outcome = hitT1 ? 'T1+BE' : 'SL_HIT';
       break;
     }
+
+    if (j === entryIdx && intrabarFill) continue;
 
     if (!hitT1 && bar.high >= target1) {
       hitT1 = true;
@@ -108,8 +134,6 @@ export function simulateTrade(candles, signalIdx, signal, config, holdDays = con
 
   return {
     status: 'TRADED',
-    symbol: signal.symbol,
-    signalDate: signal.date,
     entryDate: entryBar.date,
     exitDate: candles[exitIdx].date,
     entryPrice,
@@ -168,7 +192,10 @@ export function runHistoricalBacktest({
     ? config
     : { ...config, minDeliveryPct: 0, minDeliverySpike: 0, minDeliveryHistoryDays: 0 };
 
+  const allowedSeries = config.allowedSeries ? new Set(config.allowedSeries) : null;
   for (const item of universe) {
+    // Same series filter as the live scanner (drops REITs/InvITs such as EMBASSY, series RR)
+    if (allowedSeries && item.series && !allowedSeries.has(item.series.toUpperCase())) continue;
     const candles = candlesBySymbol.get(item.symbol) || [];
     const delivery = deliveryBySymbol.get(item.symbol) || [];
     if (candles.length < config.minHistoryDays + 10) continue;

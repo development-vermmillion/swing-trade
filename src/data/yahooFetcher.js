@@ -62,10 +62,14 @@ export function parseYahooChart(json, { marketCloseIst = '15:45', now = new Date
  */
 export async function fetchYahooHistory(
   symbol,
-  { range = '15mo', timeoutMs = 15000, marketCloseIst = '15:45' } = {}
+  { range = '15mo', startDate = null, timeoutMs = 15000, marketCloseIst = '15:45' } = {}
 ) {
   const ticker = `${symbol}.NS`;
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?range=${range}&interval=1d`;
+  // startDate (YYYY-MM-DD) asks for everything from that day to now; otherwise use `range`
+  const span = startDate
+    ? `period1=${Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000)}&period2=${Math.floor(Date.now() / 1000)}`
+    : `range=${range}`;
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?${span}&interval=1d`;
   const { text } = await fetchText(url, { timeoutMs });
   try {
     return parseYahooChart(JSON.parse(text), { marketCloseIst });

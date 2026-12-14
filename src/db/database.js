@@ -62,6 +62,25 @@ export function openDatabase(dbPath) {
       value TEXT NOT NULL
     );
 
+    -- Named constituent lists (midcap150, midsmall250, nifty500) used by the history download and research backtest
+    CREATE TABLE IF NOT EXISTS universe_list (
+      list_name TEXT NOT NULL,
+      symbol TEXT NOT NULL,
+      company_name TEXT NOT NULL,
+      industry TEXT,
+      series TEXT NOT NULL,
+      isin TEXT,
+      PRIMARY KEY (list_name, symbol)
+    );
+
+    -- Archive dates already tried (status 'ok' or 'missing'), so holidays are not re-requested
+    CREATE TABLE IF NOT EXISTS fetch_log (
+      kind TEXT NOT NULL,
+      date TEXT NOT NULL,
+      status TEXT NOT NULL,
+      PRIMARY KEY (kind, date)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_candles_symbol_date ON daily_candles(symbol, date);
     CREATE INDEX IF NOT EXISTS idx_bhav_symbol_date ON bhavcopy_delivery(symbol, date);
     CREATE INDEX IF NOT EXISTS idx_index_name_date ON index_daily(index_name, date);
@@ -105,6 +124,43 @@ export function getUniverse(db) {
   return db
     .prepare('SELECT symbol, company_name AS companyName, industry, series, isin FROM universe ORDER BY symbol')
     .all();
+}
+
+export function replaceUniverseList(db, listName, stocks) {
+  const clear = db.prepare('DELETE FROM universe_list WHERE list_name = ?');
+  const insert = db.prepare(`
+    INSERT INTO universe_list (list_name, symbol, company_name, industry, series, isin)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  db.exec('BEGIN');
+  try {
+    clear.run(listName);
+    for (const s of stocks) {
+      insert.run(listName, s.symbol, s.companyName, s.industry || '', s.series || 'EQ', s.isin || '');
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function getUniverseList(db, listName) {
+  return db
+    .prepare(
+      'SELECT symbol, company_name AS companyName, industry, series, isin FROM universe_list WHERE list_name = ? ORDER BY symbol'
+    )
+    .all(listName);
+}
+
+export function getFetchLogDates(db, kind) {
+  return new Set(db.prepare('SELECT date FROM fetch_log WHERE kind = ?').all(kind).map((r) => r.date));
+}
+
+export function logFetch(db, kind, date, status) {
+  db.prepare(
+    'INSERT INTO fetch_log (kind, date, status) VALUES (?, ?, ?) ON CONFLICT(kind, date) DO UPDATE SET status = excluded.status'
+  ).run(kind, date, status);
 }
 
 export function upsertCandles(db, symbol, bars) {
@@ -189,9 +245,9 @@ export function getIndexHistory(db, indexName) {
 
 export function getSymbolStats(db) {
   const rows = db
-    .prepare('SELECT symbol, MAX(date) AS maxDate, COUNT(*) AS cnt FROM daily_candles GROUP BY symbol')
+    .prepare('SELECT symbol, MIN(date) AS minDate, MAX(date) AS maxDate, COUNT(*) AS cnt FROM daily_candles GROUP BY symbol')
     .all();
-  return new Map(rows.map((r) => [r.symbol, { maxDate: r.maxDate, count: r.cnt }]));
+  return new Map(rows.map((r) => [r.symbol, { minDate: r.minDate, maxDate: r.maxDate, count: r.cnt }]));
 }
 
 export function getCandlesForSymbol(db, symbol) {
@@ -232,9 +288,13 @@ export function getSymbolsWithVolumeMismatch(db, date, tolerancePct) {
 
 /**
  * Load everything the scanner and backtester need for the current universe.
+ * Pass `universe` to load a different symbol list (e.g. a research universe).
  */
-export function loadScanInputs(db, indexName, { marketCloseIst = '15:45', now = new Date() } = {}) {
-  const universe = getUniverse(db);
+export function loadScanInputs(
+  db,
+  indexName,
+  { marketCloseIst = '15:45', now = new Date(), universe = getUniverse(db) } = {}
+) {
   const candlesBySymbol = new Map();
   const deliveryBySymbol = new Map();
   for (const u of universe) {
