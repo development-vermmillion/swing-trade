@@ -57,6 +57,26 @@ npm run web
 ## Backtest
 `npm run backtest` (options `--hold=N`, `--days=N`) reports trades net of 0.25% round-trip costs and 0.10% slippage per market fill, with at most 2 open positions and one per stock. Dates without index data are skipped rather than assumed bullish. Results use **today's** index members (survivorship bias) and a short window, so treat them as indicative only and validate on out-of-sample data before trading.
 
+## Research Backtest (one-time, to test rule changes)
+The daily scan stays small: a refresh only downloads the latest missing day. To check whether a rule change really improves accuracy, run a separate one-time study on ~3 years of data:
+
+```bash
+npm run history     # once: ~250 stocks (Midcap 150 + Smallcap 100), 3y Yahoo prices,
+                    # NSE delivery (Bhavcopy) + index archives. Resumable; re-run to fill gaps.
+npm run research    # runs every variant and writes reports/research_report.md
+# Windows: double-click research.bat (does both)
+```
+
+Options: `npm run history -- --years=2 --universe=midcap150|smallcap100|midsmall250|nifty500`, `npm run research -- --from=YYYY-MM-DD --to=YYYY-MM-DD --oos=0.4 --hold=10`.
+
+Variants tested (each for the Strict and Balanced rule sets, with and without the delivery rule):
+- **Baseline:** buy at the next day's open (current scanner).
+- **Buy-stop above signal high:** enter only if price trades above the signal-day high within 3 sessions.
+- **RS > index (3M)** and **RS rating >= 70:** only stocks stronger than the index / in the top 30% of the universe by 3–12 month performance.
+- **Pre-breakout buy-stop:** a stock still inside a tight, dried-up VCP base gets a buy-stop just above the 10-day base high, so an intraday breakout is caught the same day.
+
+The report shows trades, win rate, profit factor (in R) and average R separately for the **in-sample** period (first 60%) and the **out-of-sample** period (last 40%). Pick a change only if it helps in both; a result that only shines in-sample is likely overfit. `reports/research_trades.csv` lists every trade.
+
 ## Output Files
 Each scan writes:
 - `reports/latest_scan.txt` — Terminal tabular report

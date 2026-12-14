@@ -60,6 +60,9 @@ export async function syncMarketData(
     }
   }
   const universeSet = new Set(universe.map((u) => u.symbol));
+  // Keep storing delivery rows for research lists too (e.g. the list from `npm run history`)
+  const bhavSymbols = new Set(universeSet);
+  for (const r of db.prepare('SELECT DISTINCT symbol FROM universe_list').all()) bhavSymbols.add(r.symbol);
 
   // 2. NSE Index closes (Nifty Midcap 150) for Market Regime EMA(20)
   const existingIndexDates = new Set(getIndexDates(db, config.indexName));
@@ -124,8 +127,8 @@ export async function syncMarketData(
     });
     for (const dayRows of fetchedDays) {
       if (dayRows && dayRows.length > 0) {
-        // Store Midcap 150 universe stocks to keep SQLite lean and fast
-        const filtered = dayRows.filter((r) => universeSet.has(r.symbol));
+        // Store only universe / research-list stocks to keep SQLite lean and fast
+        const filtered = dayRows.filter((r) => bhavSymbols.has(r.symbol));
         upsertBhavcopyDay(db, filtered);
         addedBhavDays++;
       }

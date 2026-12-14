@@ -8,10 +8,11 @@
     "refresh": "node src/cli.js --refresh",
     "web": "node src/server.js",
     "backtest": "node src/backtest.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "history": "node src/history.js",
+    "research": "node src/research.js"
   },
   "engines": {
     "node": ">=22.5.0"
   }
 }
-
