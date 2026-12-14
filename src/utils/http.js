@@ -16,16 +16,17 @@ export async function fetchText(url, { timeoutMs = 15000, retries = 2, allow404 
       if (allow404 && res.status === 404) {
         return { status: 404, text: null };
       }
-      if (res.status === 429 || res.status >= 500) {
-        throw new Error(`HTTP ${res.status} for ${url}`);
-      }
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} for ${url}`);
+        const err = new Error(`HTTP ${res.status} for ${url}`);
+        // Only 429 and 5xx are transient; other 4xx (403, 401, ...) fail immediately
+        err.retryable = res.status === 429 || res.status >= 500;
+        throw err;
       }
       const text = await res.text();
       return { status: res.status, text };
     } catch (err) {
       lastError = err;
+      if (err.retryable === false) break;
       if (attempt < retries) {
         await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
       }

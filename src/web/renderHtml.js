@@ -113,7 +113,7 @@ export function renderScanHtml({
 
   const signalSection =
     !scan.regime.isBullish && !ignoreRegime
-      ? `<p class="warn">BLOCKED BY MARKET REGIME: ${esc(scan.signals.length)} setup(s) suppressed (<a href="/?ignore_regime=1">Show anyway</a>).</p>`
+      ? `<p class="warn">BLOCKED BY MARKET REGIME (${esc(scan.regime.status)}): ${esc(scan.signals.length)} setup(s) suppressed (<a href="/?ignore_regime=1">Show anyway</a>).</p>`
       : renderHtmlTable(
           signalHeaders,
           showSignals ? scan.signals : [],
@@ -143,7 +143,7 @@ export function renderScanHtml({
   <h2>2. READY VCP WATCHLIST (4/5 Passed or Tight Base + Volume Dry-Up) [${scan.watchlist.length}]</h2>
   ${renderHtmlTable(watchlistHeaders, scan.watchlist, 'No fresh coiled VCP bases found today.')}
 
-  <p class="note">Entry Rule: Buy near Close if next-day open gap-up &lt;= +1.5%. Book 50% at T1 (+5%) &amp; trail SL to Entry.</p>
+  <p class="note">Entry Rule: Buy at the NEXT session open (delivery data is published after the close); skip if open &gt; MaxEntry. Book 50% at T1 (+5%) &amp; move SL to entry; exit the rest at T2 (+10%), SL, or after ${esc(config.holdDays)} sessions.</p>
 `;
 
   return renderPageShell({
@@ -160,7 +160,7 @@ export function renderHistoryHtml({
   deliverySetups,
   config,
   dataDate,
-  holdDays = 15,
+  holdDays = 10,
   lookbackDays = 95,
 }) {
   const strictTradeHeaders = [
@@ -197,7 +197,8 @@ export function renderHistoryHtml({
   <h1>RECENT PASSED SETUPS | Strict VPD History | Nifty Midcap 150</h1>
   <div class="meta">
     <div><strong>Data As-Of Date:</strong> ${esc(dataDate)} | <strong>Strict VCP+Pivot (${lookbackDays}d, ${holdDays}d Hold):</strong> ${strictResult.tradeCount} trades | <strong>WinRate:</strong> ${strictResult.winRatePct.toFixed(1)}% | <strong>PF:</strong> ${pfText} | <strong>Net PnL:</strong> INR ${pnlText}</div>
-    <div><strong>Capital &amp; Risk:</strong> Capital INR ${fmtNum(config.capital)} | Risk/Trade INR ${fmtNum(config.riskPerTrade)} | T1: +5% (Trail BE) | T2: +10%</div>
+    <div><strong>Capital &amp; Risk:</strong> Capital INR ${fmtNum(config.capital)} | Risk/Trade INR ${fmtNum(config.riskPerTrade)} | 50% at T1 +5% (then BE stop) | 50% at T2 +10% | Net of costs &amp; slippage | Max ${fmtNum(config.maxConcurrentPositions)} open positions</div>
+    <div class="warn">Backtest uses today's index members (survivorship bias) and a short window: treat results as indicative only.</div>
   </div>
 
   <div class="actions">

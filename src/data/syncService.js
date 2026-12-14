@@ -1,8 +1,10 @@
 import {
+  deleteCandlesOnDate,
   getBhavcopyDates,
   getIndexDates,
   getMeta,
   getSymbolStats,
+  getSymbolsWithVolumeMismatch,
   getUniverse,
   replaceUniverse,
   setMeta,
@@ -10,7 +12,7 @@ import {
   upsertCandles,
   upsertIndexDay,
 } from '../db/database.js';
-import { getRecentWeekdays, toIstIsoDate } from '../utils/date.js';
+import { getRecentWeekdays, isSessionIncomplete, toIstIsoDate } from '../utils/date.js';
 import { mapPool } from '../utils/http.js';
 import {
   fetchBhavcopyForDate,
@@ -23,8 +25,22 @@ import { fetchYahooHistory } from './yahooFetcher.js';
  * Synchronize universe, NSE Bhavcopy delivery data, Nifty Midcap 150 index closes,
  * and Yahoo 15-month OHLCV history into SQLite on demand.
  */
-export async function syncMarketData(db, config, { forceRefresh = false, log = console.log } = {}) {
-  const todayIst = toIstIsoDate();
+// Bump when the stored candle price basis changes, to force one full Yahoo re-download.
+// v2: split-adjusted only (no dividend adjustment), matching NSE Bhavcopy prices.
+const PRICE_BASIS = 'split_adjusted_v2';
+
+export async function syncMarketData(
+  db,
+  config,
+  { forceRefresh = false, log = console.log, now = new Date() } = {}
+) {
+  const todayIst = toIstIsoDate(now);
+
+  // 0. Drop any unfinished intraday candle for today that an earlier run may have stored.
+  if (isSessionIncomplete(todayIst, config.marketCloseIst, now)) {
+    const dropped = deleteCandlesOnDate(db, todayIst);
+    if (dropped > 0) log(`[Sync] Dropped ${dropped} unfinished intraday candle(s) for ${todayIst}.`);
+  }
 
   // 1. Universe sync (Nifty Midcap 150)
   let universe = getUniverse(db);
@@ -52,13 +68,13 @@ export async function syncMarketData(db, config, { forceRefresh = false, log = c
   let collectedIndex = 0;
 
   for (const d of indexCandidates) {
-    if (collectedIndex >= config.indexHistoryDays && !forceRefresh) break;
+    // Stop once cached + queued dates cover the target (queued holidays simply return nothing)
+    if (!forceRefresh && collectedIndex + indexToFetch.length >= config.indexHistoryDays) break;
     if (existingIndexDates.has(d) && !forceRefresh) {
       collectedIndex++;
       continue;
     }
     indexToFetch.push(d);
-    // Count tentatively; holidays won't add rows, so check extra buffer
   }
 
   // Only fetch missing recent dates up to needed count
@@ -89,7 +105,7 @@ export async function syncMarketData(db, config, { forceRefresh = false, log = c
   let cachedBhavCount = 0;
 
   for (const d of bhavCandidates) {
-    if (cachedBhavCount >= config.bhavcopyHistoryDays && !forceRefresh) break;
+    if (!forceRefresh && cachedBhavCount + bhavToFetch.length >= config.bhavcopyHistoryDays) break;
     if (existingBhavDates.has(d) && !forceRefresh) {
       cachedBhavCount++;
       continue;
@@ -122,12 +138,19 @@ export async function syncMarketData(db, config, { forceRefresh = false, log = c
   const allBhavDates = getBhavcopyDates(db);
   const latestBhavDate = allBhavDates[0] || todayIst;
 
-  // 4. Yahoo Finance 15-month OHLCV history (only for stale or under-populated symbols)
+  // 4. Yahoo Finance 15-month OHLCV history (only for stale, under-populated or mismatched symbols)
   const stats = getSymbolStats(db);
+  const basisChanged = getMeta(db, 'price_basis') !== PRICE_BASIS;
+  const mismatched = new Set(
+    getSymbolsWithVolumeMismatch(db, latestBhavDate, config.volumeMismatchPct)
+  );
+  if (mismatched.size > 0) {
+    log(`[Sync] ${mismatched.size} stock(s) have a ${latestBhavDate} candle that disagrees with Bhavcopy; re-fetching.`);
+  }
   const symbolsToSync = universe
     .map((u) => u.symbol)
     .filter((sym) => {
-      if (forceRefresh) return true;
+      if (forceRefresh || basisChanged || mismatched.has(sym)) return true;
       const st = stats.get(sym);
       return !st || st.count < config.minHistoryDays || st.maxDate < latestBhavDate;
     });
@@ -140,6 +163,7 @@ export async function syncMarketData(db, config, { forceRefresh = false, log = c
         const bars = await fetchYahooHistory(sym, {
           range: '15mo',
           timeoutMs: config.requestTimeoutMs,
+          marketCloseIst: config.marketCloseIst,
         });
         if (bars.length > 0) {
           upsertCandles(db, sym, bars);
@@ -148,6 +172,7 @@ export async function syncMarketData(db, config, { forceRefresh = false, log = c
         yahooFailures++;
       }
     });
+    if (basisChanged && yahooFailures === 0) setMeta(db, 'price_basis', PRICE_BASIS);
   }
 
   // 5. Fallback bridge: if NSE Bhavcopy already published latestBhavDate but Yahoo lags by a few hours,
@@ -159,9 +184,9 @@ export async function syncMarketData(db, config, { forceRefresh = false, log = c
     const updatedStats = getSymbolStats(db);
     for (const r of bhavLatestRows) {
       const st = updatedStats.get(r.symbol);
+      const stale = st && (st.maxDate < latestBhavDate || mismatched.has(r.symbol));
       if (
-        st &&
-        st.maxDate < latestBhavDate &&
+        stale &&
         r.open > 0 &&
         r.high > 0 &&
         r.low > 0 &&

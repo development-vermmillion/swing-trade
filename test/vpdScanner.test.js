@@ -154,5 +154,44 @@ describe('vpdScanner', () => {
     assert.equal(regime.available, true);
     assert.equal(regime.isBullish, false);
   });
+
+  it('fails closed when index data is missing or too short', () => {
+    const regime = evaluateMarketRegime([], DEFAULT_CONFIG);
+    assert.equal(regime.available, false);
+    assert.equal(regime.isBullish, false);
+  });
+
+  it('measures pocket pivot volume against down days (close < previous close)', () => {
+    const { candles, deliveryRows } = buildValidDataset();
+    // A green candle (close > open) that still closed below the prior close is a down day
+    const k = 235;
+    candles[k].open = 157.6;
+    candles[k].close = 158.0; // below candles[234].close (161.0)
+    candles[k].volume = 2000000; // larger than today's 1.8M pivot volume
+    const res = evaluateStock('DOWNDAY', candles, deliveryRows, DEFAULT_CONFIG);
+    assert.equal(res.pivotVolNeeded, 2000000);
+    assert.equal(res.rules.pocketPivot, false);
+  });
+
+  it('blocks a signal whose stop is wider than maxSlPct', () => {
+    const { candles, deliveryRows } = buildValidDataset();
+    const res = evaluateStock('WIDE', candles, deliveryRows, { ...DEFAULT_CONFIG, maxSlPct: 0.01 });
+    assert.equal(res.passedCount, 5);
+    assert.equal(res.stopPass, false);
+    assert.equal(res.allPassed, false);
+    assert.match(res.failedReasons, /WideSL/);
+  });
+
+  it('rescales delivery quantities across a split so it is not a fake spike', () => {
+    const { candles, deliveryRows } = buildValidDataset();
+    // Before a 1:2 split, Bhavcopy reported half the shares that the split-adjusted candles show
+    for (const d of deliveryRows.slice(0, -1)) {
+      d.delivQty /= 2;
+      d.volume /= 2;
+    }
+    const res = evaluateStock('SPLIT', candles, deliveryRows, DEFAULT_CONFIG);
+    const base = evaluateStock('BASE', buildValidDataset().candles, buildValidDataset().deliveryRows, DEFAULT_CONFIG);
+    assert.ok(Math.abs(res.delivSpike - base.delivSpike) < 1e-9);
+  });
 });
 

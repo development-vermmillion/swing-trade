@@ -1,13 +1,7 @@
 import http from 'node:http';
 import { DEFAULT_CONFIG } from './config.js';
 import { syncMarketData } from './data/syncService.js';
-import {
-  getCandlesForSymbol,
-  getDeliveryForSymbol,
-  getIndexHistory,
-  getUniverse,
-  openDatabase,
-} from './db/database.js';
+import { loadScanInputs, openDatabase } from './db/database.js';
 import { findRecentDeliverySetups, runHistoricalBacktest } from './engine/backtester.js';
 import { runVpdScan } from './engine/vpdScanner.js';
 import { renderHistoryHtml, renderScanHtml } from './web/renderHtml.js';
@@ -31,6 +25,19 @@ const server = http.createServer(async (req, res) => {
   if (req.url === '/favicon.ico') {
     res.writeHead(204);
     res.end();
+    return;
+  }
+
+  // Only serve this machine's own browser tab: reject other sites (CSRF) and foreign Host
+  // headers (DNS rebinding), since a page load triggers network sync and database writes.
+  const fetchSite = req.headers['sec-fetch-site'];
+  const hostHeader = String(req.headers.host || '').toLowerCase();
+  const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, `${HOST}:${PORT}`.toLowerCase()]);
+  const loopbackOnly = HOST === '127.0.0.1' || HOST === 'localhost';
+  const badHost = loopbackOnly && !allowedHosts.has(hostHeader);
+  if ((fetchSite && !['same-origin', 'none'].includes(fetchSite)) || badHost) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
     return;
   }
 
@@ -70,18 +77,15 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    const universe = getUniverse(db);
-    const candlesBySymbol = new Map();
-    const deliveryBySymbol = new Map();
-    for (const u of universe) {
-      candlesBySymbol.set(u.symbol, getCandlesForSymbol(db, u.symbol));
-      deliveryBySymbol.set(u.symbol, getDeliveryForSymbol(db, u.symbol));
-    }
-    const indexHistory = getIndexHistory(db, config.indexName);
+    const { universe, candlesBySymbol, deliveryBySymbol, indexHistory } = loadScanInputs(
+      db,
+      config.indexName,
+      { marketCloseIst: config.marketCloseIst }
+    );
 
     if (view === 'history') {
       const lookbackDays = 95;
-      const holdDays = 15;
+      const holdDays = config.holdDays;
       const strictResult = runHistoricalBacktest({
         universe,
         candlesBySymbol,

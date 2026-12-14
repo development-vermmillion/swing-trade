@@ -2,13 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_CONFIG } from './config.js';
 import { syncMarketData } from './data/syncService.js';
-import {
-  getCandlesForSymbol,
-  getDeliveryForSymbol,
-  getIndexHistory,
-  getUniverse,
-  openDatabase,
-} from './db/database.js';
+import { loadScanInputs, openDatabase } from './db/database.js';
 import { runVpdScan } from './engine/vpdScanner.js';
 import { renderTable, toCsv } from './utils/table.js';
 import { renderScanHtml } from './web/renderHtml.js';
@@ -51,7 +45,7 @@ Usage:
 Options:
   --refresh, -r      Force re-download Bhavcopy & 15-month OHLCV history
   --offline          Scan cached SQLite data without fetching online
-  --ignore-regime    Show 5/5 BUY signals even if Nifty Midcap 150 < 20-EMA
+  --ignore-regime    Show 5/5 BUY signals even if the regime is bearish or unknown
   --capital=<INR>    Override total capital (default: 20000)
   --risk=<INR>       Override max risk per trade (default: 400)
   --help, -h         Show this help message
@@ -116,20 +110,16 @@ async function main() {
       syncSummary = await syncMarketData(db, config, { forceRefresh: args.refresh });
     }
 
-    const universe = getUniverse(db);
+    const { universe, candlesBySymbol, deliveryBySymbol, indexHistory } = loadScanInputs(
+      db,
+      config.indexName,
+      { marketCloseIst: config.marketCloseIst }
+    );
     if (universe.length === 0) {
       console.error('No universe stocks found in database. Run without --offline to sync.');
       process.exitCode = 1;
       return;
     }
-
-    const candlesBySymbol = new Map();
-    const deliveryBySymbol = new Map();
-    for (const u of universe) {
-      candlesBySymbol.set(u.symbol, getCandlesForSymbol(db, u.symbol));
-      deliveryBySymbol.set(u.symbol, getDeliveryForSymbol(db, u.symbol));
-    }
-    const indexHistory = getIndexHistory(db, config.indexName);
 
     const scan = runVpdScan({
       universe,
@@ -165,7 +155,7 @@ async function main() {
     lines.push(`1. CONFIRMED VPD BUY SIGNALS (5/5 Strict Rules Passed) [${scan.signals.length}]`);
     if (!scan.regime.isBullish && !args.ignoreRegime) {
       lines.push(
-        `  [BLOCKED BY MARKET REGIME] Nifty Midcap 150 is below 20-EMA (${scan.signals.length} setup(s) suppressed). Re-run with --ignore-regime to inspect.`
+        `  [BLOCKED BY MARKET REGIME] ${scan.regime.status} (${scan.signals.length} setup(s) suppressed). Re-run with --ignore-regime to inspect.`
       );
     } else {
       lines.push(
@@ -187,7 +177,8 @@ async function main() {
       )
     );
     lines.push('');
-    lines.push('  Entry Rule: Buy near Close if next-day open gap-up <= +1.5%. Book 50% at T1 (+5%) & trail SL to Entry.');
+    lines.push('  Entry Rule: Buy at the NEXT session open (delivery data is published after the close); skip if open > MaxEntry.');
+    lines.push(`  Exit Rule : Book 50% at T1 (+5%) & move SL to entry; exit rest at T2 (+10%), SL, or after ${config.holdDays} sessions.`);
     lines.push('');
 
     const outputText = lines.join('\n');
