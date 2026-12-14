@@ -51,6 +51,7 @@ npm run web
 
 ## Data Notes
 - Prices are Yahoo's split-adjusted (not dividend-adjusted) daily bars, on the same scale as NSE Bhavcopy, so printed levels match the live chart.
+- The scan only uses days up to the latest published NSE Bhavcopy (it appears in the evening). A newer Yahoo bar, even after 15:45, is held back until that day's Bhavcopy exists, so price, delivery and index always describe the same settled day.
 - A bar dated today is ignored until 15:45 IST, because Yahoo serves the unfinished live candle during market hours. If a stored candle's volume disagrees with the Bhavcopy for that day, its history is re-downloaded.
 - The SQLite cache (`data/`) and `reports/` are not committed. The first `npm run scan` downloads ~120 days of Bhavcopy, ~150 days of index closes and 15 months of Yahoo history, which takes a few minutes.
 

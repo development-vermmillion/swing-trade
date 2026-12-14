@@ -297,14 +297,18 @@ export function loadScanInputs(
 ) {
   const candlesBySymbol = new Map();
   const deliveryBySymbol = new Map();
+  // A trading day is only "settled" once NSE has published its Bhavcopy (evening). Yahoo can show
+  // that day's bar earlier (after 15:45), but its close may still change and there is no delivery
+  // row yet, so the scan would flip to the new day with NoBhavData. Use data up to the last
+  // Bhavcopy date only, so prices, delivery and index all describe the same day.
+  const settledDate = db.prepare('SELECT MAX(date) AS d FROM bhavcopy_delivery').get()?.d ?? null;
+  const isUsable = (date) =>
+    !isSessionIncomplete(date, marketCloseIst, now) && (settledDate === null || date <= settledDate);
   for (const u of universe) {
-    // Never evaluate an unfinished intraday candle (e.g. cached from an earlier run, used offline)
-    const candles = getCandlesForSymbol(db, u.symbol).filter(
-      (c) => !isSessionIncomplete(c.date, marketCloseIst, now)
-    );
+    const candles = getCandlesForSymbol(db, u.symbol).filter((c) => isUsable(c.date));
     candlesBySymbol.set(u.symbol, candles);
     deliveryBySymbol.set(u.symbol, getDeliveryForSymbol(db, u.symbol));
   }
-  const indexHistory = getIndexHistory(db, indexName);
+  const indexHistory = getIndexHistory(db, indexName).filter((r) => isUsable(r.date));
   return { universe, candlesBySymbol, deliveryBySymbol, indexHistory };
 }
