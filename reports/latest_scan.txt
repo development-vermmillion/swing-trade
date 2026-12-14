@@ -1,0 +1,20 @@
+
+==============================================================================================================
+  VPD SWING SCANNER  |  1-Week (5-10% Target)  |  Nifty Midcap 150
+==============================================================================================================
+  Data As-Of Date : 2026-12-11   |   Evaluated: 129 stocks (Skipped: 21)
+  Market Regime   : Nifty Midcap 150: 22816.80 vs EMA(20) 22662.02 (+0.68%) -> BULLISH (Above Rising 20-EMA)
+  Capital & Risk  : Capital INR 20,000 | Risk/Trade INR 400 | Max Gap-Up +1.5%
+--------------------------------------------------------------------------------------------------------------
+
+1. CONFIRMED VPD BUY SIGNALS (5/5 Strict Rules Passed) [0]
+  No stocks passed all 5 strict VPD filters today. Check Watchlist below.
+
+2. READY VCP WATCHLIST (4/5 Passed or Tight Base + Volume Dry-Up) [1]
++----------+---------+--------+--------+--------+--------+---------+--------+-------+------+----------------------+
+| Symbol   |   Close | Ext50% | Run30% | BoxPos | Box10% | Dry5/50 | Deliv% | Spike | Pass | Missing / Watch      |
++----------+---------+--------+--------+--------+--------+---------+--------+-------+------+----------------------+
+| LGEINDIA | 1756.90 |   1.6% |   6.2% |  58.6% |   3.6% |   56.7% |      - |     - |  3/5 | Red/Flat, NoBhavData |
++----------+---------+--------+--------+--------+--------+---------+--------+-------+------+----------------------+
+
+  Entry Rule: Buy near Close if next-day open gap-up <= +1.5%. Book 50% at T1 (+5%) & trail SL to Entry.
