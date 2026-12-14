@@ -13,6 +13,12 @@ export const DEFAULT_CONFIG = {
   maxGapUpPct: 0.015,        // Skip next-day entry if gap-up > 1.5%
   target1Pct: 0.05,          // Conservative 1-week target: +5%
   target2Pct: 0.10,          // Stretch 1-week target: +10%
+  holdDays: 10,              // Max holding period in trading sessions (time exit)
+  maxConcurrentPositions: 2, // Portfolio cap used by the backtester (2 x 50% allocation)
+
+  // Trading costs (applied in backtests, as % of traded value)
+  roundTripCostPct: 0.0025,  // Brokerage + STT + exchange + stamp + GST, both legs (~0.25%)
+  slippagePct: 0.001,        // Adverse fill on entry and on stop/time exits (each)
 
   // Universe & Liquidity Filters
   allowedSeries: ['EQ'],     // Exclude REITs (RR) / T2T (BE) from swing momentum universe
@@ -53,16 +59,19 @@ export const DEFAULT_CONFIG = {
   // Stop-Loss & Risk
   atrPeriod: 14,
   atrSlMultiplier: 1.5,      // SL = min(LL10, Close - 1.5 * ATR14)
-  maxSlPct: 0.08,            // Flag/cap warning if SL > 8% wide
+  maxSlPct: 0.08,            // Reject setups whose stop is more than 8% below entry
 
   // Market Regime Filter (Nifty Midcap 150 Index)
   indexName: 'Nifty Midcap 150',
   indexEmaPeriod: 20,
   requireRisingIndexEma: true, // Require both Close > EMA(20) and rising 5-day EMA slope
+  // When index data is missing or too short, block new longs (fail closed) unless --ignore-regime.
 
   // Data Sync Settings
-  bhavcopyHistoryDays: 30,   // Trading days of NSE Bhavcopy to backfill
-  indexHistoryDays: 45,      // Trading days of NSE index close to backfill (for EMA20 stability)
+  bhavcopyHistoryDays: 120,  // Trading days of NSE Bhavcopy to backfill (delivery rule + backtests)
+  indexHistoryDays: 150,     // Trading days of NSE index close to backfill (regime coverage in backtests)
+  marketCloseIst: '15:45',   // Yahoo bars dated today are ignored before this IST time (session not final)
+  volumeMismatchPct: 0.02,   // Re-fetch Yahoo history if the last bar's volume differs from Bhavcopy by >2%
   fetchConcurrency: 6,
   requestTimeoutMs: 15000,
 

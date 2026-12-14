@@ -5,10 +5,11 @@ import { atr, ema, highestHigh, lowestLow, sma } from './indicators.js';
  */
 export function evaluateMarketRegime(indexHistory, config) {
   if (!indexHistory || indexHistory.length < config.indexEmaPeriod + 5) {
+    // Fail closed: without enough index data we cannot confirm a bullish regime.
     return {
       available: false,
-      isBullish: true,
-      status: 'UNKNOWN (Insufficient index data)',
+      isBullish: false,
+      status: 'UNKNOWN (Insufficient index data - Skip New Longs)',
       date: indexHistory?.at(-1)?.date || null,
       close: indexHistory?.at(-1)?.close || null,
       ema20: null,
@@ -136,18 +137,31 @@ export function evaluateStock(symbol, candles, deliveryRows, config) {
   const volDryRatio = smaVol50[t - 1] > 0 ? smaVol5[t - 1] / smaVol50[t - 1] : 1;
   const volDryPass = volDryRatio < config.maxVolDryRatio;
 
-  // 4. Pocket Pivot Trigger (Today green + strong close + volume > max prior 10D red-candle vol)
+  // 4. Pocket Pivot Trigger (Today green + strong close + volume > max prior 10D down-day vol)
   const isGreen = today.close > today.open && today.close > prev.close;
   const dayRange = today.high - today.low;
   const closeStrength = dayRange > 0 ? (today.close - today.low) / dayRange : 1;
   const strongClose = closeStrength >= config.minCloseStrength;
 
-  const prior10 = candles.slice(Math.max(0, t - config.pocketPivotLookback), t);
-  const redVolumes = prior10.filter((c) => c.close < c.open).map((c) => c.volume);
-  const pivotVolNeeded = redVolumes.length > 0 ? Math.max(...redVolumes) : (smaVol20[t - 1] || 0);
+  // Down day = close below the previous session's close (standard pocket pivot definition)
+  const downVolumes = [];
+  for (let k = Math.max(1, t - config.pocketPivotLookback); k < t; k++) {
+    if (candles[k].close < candles[k - 1].close) downVolumes.push(candles[k].volume);
+  }
+  const pivotVolNeeded = downVolumes.length > 0 ? Math.max(...downVolumes) : (smaVol20[t - 1] || 0);
   const pocketPivotPass = isGreen && strongClose && today.volume > pivotVolNeeded;
 
   // 5. Institutional Delivery Spike (NSE Bhavcopy matching today.date)
+  // Bhavcopy quantities are not split-adjusted, but candle volumes are. Rescale each delivery
+  // quantity by (candle volume / Bhavcopy volume) so a split does not look like a delivery spike.
+  const candleVolByDate = new Map(candles.map((c) => [c.date, c.volume]));
+  const adjDelivQty = (d) => {
+    if (d.delivQty == null) return null;
+    const candleVol = candleVolByDate.get(d.date);
+    if (candleVol > 0 && d.volume > 0) return d.delivQty * (candleVol / d.volume);
+    return d.delivQty;
+  };
+
   const todayDeliv = deliveryRows.find((d) => d.date === today.date);
   const priorDeliv = deliveryRows
     .filter((d) => d.date < today.date && d.delivQty != null && d.delivQty > 0)
@@ -155,11 +169,11 @@ export function evaluateStock(symbol, candles, deliveryRows, config) {
 
   const avgDeliv20 =
     priorDeliv.length > 0
-      ? priorDeliv.reduce((sum, d) => sum + d.delivQty, 0) / priorDeliv.length
+      ? priorDeliv.reduce((sum, d) => sum + adjDelivQty(d), 0) / priorDeliv.length
       : null;
 
   const delivPer = todayDeliv?.delivPer ?? null;
-  const delivQty = todayDeliv?.delivQty ?? null;
+  const delivQty = todayDeliv ? adjDelivQty(todayDeliv) : null;
   const delivSpike =
     delivQty != null && avgDeliv20 != null && avgDeliv20 > 0 ? delivQty / avgDeliv20 : null;
 
@@ -178,15 +192,16 @@ export function evaluateStock(symbol, candles, deliveryRows, config) {
     delivery: deliveryPass,
   };
   const passedCount = Object.values(rules).filter(Boolean).length;
-  const allPassed = passedCount === 5;
 
-  // Stop-loss & Position Sizing (₹1L capital, ₹1,500 risk)
+  // Stop-loss & Position Sizing (fixed INR risk per trade, capped allocation)
   const entry = today.close;
   const maxEntry = entry * (1 + config.maxGapUpPct);
   const rawSl = Math.min(ll10, entry - config.atrSlMultiplier * curAtr14);
   const stopLoss = Math.max(0.01, rawSl);
   const riskPerShare = entry - stopLoss;
   const slPct = riskPerShare / entry;
+  const stopPass = !(config.maxSlPct > 0) || slPct <= config.maxSlPct;
+  const allPassed = passedCount === 5 && stopPass;
 
   const riskQty = riskPerShare > 0 ? Math.floor(config.riskPerTrade / riskPerShare) : 0;
   const capQty = Math.floor((config.capital * config.maxAllocationPct) / entry);
@@ -230,6 +245,7 @@ export function evaluateStock(symbol, candles, deliveryRows, config) {
     else if (!strongClose) failedReasons.push(`WeakClose ${(closeStrength * 100).toFixed(0)}%`);
     else failedReasons.push('NeedPivotVol');
   }
+  if (!stopPass) failedReasons.push(`WideSL ${(slPct * 100).toFixed(1)}%`);
   if (!deliveryPass) {
     if (delivPer == null) failedReasons.push('NoBhavData');
     else if (delivPer < config.minDeliveryPct) failedReasons.push(`Deliv ${delivPer.toFixed(0)}%`);
@@ -276,6 +292,7 @@ export function evaluateStock(symbol, candles, deliveryRows, config) {
     target2,
     rrTarget2,
     rules,
+    stopPass,
     passedCount,
     allPassed,
     score,

@@ -78,3 +78,26 @@ export function getRecentWeekdays(count, startIso = toIstIsoDate()) {
   return dates;
 }
 
+
+const istTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * Return the IST wall-clock time as "HH:MM" for a Date (defaults to now).
+ */
+export function toIstHhmm(input = new Date()) {
+  return istTimeFormatter.format(input);
+}
+
+/**
+ * True when a bar dated `isoDate` may still be an unfinished, intraday session:
+ * it is dated today (IST) and the market close time has not yet passed.
+ */
+export function isSessionIncomplete(isoDate, marketCloseIst = '15:45', now = new Date()) {
+  if (isoDate !== toIstIsoDate(now)) return false;
+  return toIstHhmm(now) < marketCloseIst;
+}

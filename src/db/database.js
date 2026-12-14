@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isSessionIncomplete } from '../utils/date.js';
 
 /**
  * Open or initialize the SQLite database storing universe, OHLCV, Bhavcopy delivery, and index closes.
@@ -205,3 +206,45 @@ export function getDeliveryForSymbol(db, symbol) {
     .all(symbol);
 }
 
+
+/**
+ * Delete every daily candle dated `date` (used to drop unfinished intraday bars).
+ */
+export function deleteCandlesOnDate(db, date) {
+  return db.prepare('DELETE FROM daily_candles WHERE date = ?').run(date).changes;
+}
+
+/**
+ * Symbols whose stored candle on `date` disagrees with the NSE Bhavcopy volume by more than `tolerancePct`.
+ * A mismatch usually means the candle was captured mid-session and never refreshed.
+ */
+export function getSymbolsWithVolumeMismatch(db, date, tolerancePct) {
+  return db
+    .prepare(
+      `SELECT d.symbol AS symbol
+         FROM daily_candles d
+         JOIN bhavcopy_delivery b ON b.symbol = d.symbol AND b.date = d.date
+        WHERE d.date = ? AND b.volume > 0 AND ABS(d.volume - b.volume) / b.volume > ?`
+    )
+    .all(date, tolerancePct)
+    .map((r) => r.symbol);
+}
+
+/**
+ * Load everything the scanner and backtester need for the current universe.
+ */
+export function loadScanInputs(db, indexName, { marketCloseIst = '15:45', now = new Date() } = {}) {
+  const universe = getUniverse(db);
+  const candlesBySymbol = new Map();
+  const deliveryBySymbol = new Map();
+  for (const u of universe) {
+    // Never evaluate an unfinished intraday candle (e.g. cached from an earlier run, used offline)
+    const candles = getCandlesForSymbol(db, u.symbol).filter(
+      (c) => !isSessionIncomplete(c.date, marketCloseIst, now)
+    );
+    candlesBySymbol.set(u.symbol, candles);
+    deliveryBySymbol.set(u.symbol, getDeliveryForSymbol(db, u.symbol));
+  }
+  const indexHistory = getIndexHistory(db, indexName);
+  return { universe, candlesBySymbol, deliveryBySymbol, indexHistory };
+}

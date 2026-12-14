@@ -1,0 +1,6 @@
+node_modules/
+# Local market-data cache and generated reports (rebuilt by `npm run scan`)
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+reports/

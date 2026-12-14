@@ -1,16 +1,10 @@
 import { DEFAULT_CONFIG } from './config.js';
-import {
-  getCandlesForSymbol,
-  getDeliveryForSymbol,
-  getIndexHistory,
-  getUniverse,
-  openDatabase,
-} from './db/database.js';
+import { loadScanInputs, openDatabase } from './db/database.js';
 import { runHistoricalBacktest } from './engine/backtester.js';
 import { renderTable } from './utils/table.js';
 
 function parseArgs(argv) {
-  let holdDays = 10; // Default 10 trading sessions (~2 weeks) so 5-10% swing has room
+  let holdDays = DEFAULT_CONFIG.holdDays; // Trading sessions before the time exit
   let lookbackDays = 95;
   for (const arg of argv) {
     if (arg.startsWith('--hold=')) {
@@ -41,24 +35,33 @@ const SUMMARY_COLUMNS = [
   { key: 'window', label: 'Window', align: 'right' },
   { key: 'rawSignals', label: 'Signals', align: 'right', format: (v) => String(v) },
   { key: 'blockedRegime', label: 'RegimeBlk', align: 'right', format: (v) => String(v) },
+  { key: 'regimeUnknown', label: 'NoIdxData', align: 'right', format: (v) => String(v) },
   { key: 'skippedGap', label: 'GapSkip', align: 'right', format: (v) => String(v) },
+  { key: 'skippedPortfolio', label: 'PosCap', align: 'right', format: (v) => String(v) },
   { key: 'tradeCount', label: 'Trades', align: 'right', format: (v) => String(v) },
   { key: 'winRatePct', label: 'WinRate', align: 'right', format: (v) => `${v.toFixed(1)}%` },
   { key: 'avgReturnPct', label: 'AvgRet', align: 'right', format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%` },
+  { key: 'avgR', label: 'AvgR', align: 'right', format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R` },
   {
     key: 'profitFactor',
     label: 'PF',
     align: 'right',
     format: (v) => (v === Infinity ? 'INF' : v.toFixed(2)),
   },
-  { key: 't2Count', label: 'T2(+10%)', align: 'right', format: (v) => String(v) },
-  { key: 't1Count', label: 'T1(+5%)', align: 'right', format: (v) => String(v) },
+  { key: 't2Count', label: 'T1+T2', align: 'right', format: (v) => String(v) },
+  { key: 't1Count', label: 'T1 only', align: 'right', format: (v) => String(v) },
   { key: 'slCount', label: 'SL', align: 'right', format: (v) => String(v) },
   {
     key: 'totalPnlInr',
     label: 'NetPnL(INR)',
     align: 'right',
     format: (v) => `${v >= 0 ? '+' : ''}${Math.round(v).toLocaleString('en-IN')}`,
+  },
+  {
+    key: 'maxDrawdownInr',
+    label: 'MaxDD(INR)',
+    align: 'right',
+    format: (v) => Math.round(v).toLocaleString('en-IN'),
   },
 ];
 
@@ -85,20 +88,18 @@ function main() {
   const db = openDatabase(DEFAULT_CONFIG.dbPath);
 
   try {
-    const universe = getUniverse(db);
+    const { universe, candlesBySymbol, deliveryBySymbol, indexHistory } = loadScanInputs(
+      db,
+      DEFAULT_CONFIG.indexName
+    );
     if (universe.length === 0) {
       console.error('No cached universe found. Run `npm run scan` first.');
       process.exitCode = 1;
       return;
     }
-
-    const candlesBySymbol = new Map();
-    const deliveryBySymbol = new Map();
-    for (const u of universe) {
-      candlesBySymbol.set(u.symbol, getCandlesForSymbol(db, u.symbol));
-      deliveryBySymbol.set(u.symbol, getDeliveryForSymbol(db, u.symbol));
-    }
-    const indexHistory = getIndexHistory(db, DEFAULT_CONFIG.indexName);
+    const bhavDays = new Set();
+    for (const rows of deliveryBySymbol.values()) for (const r of rows) bhavDays.add(r.date);
+    const deliveryLookback = Math.max(20, bhavDays.size);
 
     const vpdStrict = runHistoricalBacktest({
       universe,
@@ -106,7 +107,7 @@ function main() {
       deliveryBySymbol,
       indexHistory,
       config: DEFAULT_CONFIG,
-      lookbackDays: 45,
+      lookbackDays: deliveryLookback,
       holdDays,
       requireDelivery: true,
       respectRegime: true,
@@ -118,7 +119,7 @@ function main() {
       deliveryBySymbol,
       indexHistory,
       config: BALANCED_CONFIG,
-      lookbackDays: 45,
+      lookbackDays: deliveryLookback,
       holdDays,
       requireDelivery: true,
       respectRegime: true,
@@ -149,17 +150,19 @@ function main() {
     });
 
     const summaryRows = [
-      { name: 'Strict VPD (5/5 + Delivery)', window: '~45d', ...vpdStrict },
-      { name: 'Balanced VPD (5/5 + Delivery)', window: '~45d', ...vpdBalanced },
+      { name: 'Strict VPD (5/5 + Delivery)', window: `${deliveryLookback}d`, ...vpdStrict },
+      { name: 'Balanced VPD (5/5 + Delivery)', window: `${deliveryLookback}d`, ...vpdBalanced },
       { name: 'Strict VCP+Pivot (No Deliv)', window: `${lookbackDays}d`, ...pvStrict },
       { name: 'Balanced VCP+Pivot (No Deliv)', window: `${lookbackDays}d`, ...pvBalanced },
     ];
 
     console.log('');
     console.log('==============================================================================================================');
-    console.log(`  VPD BACKTEST REPORT  |  Hold Window: ${holdDays} Trading Days  |  T1: +5% (Trail BE) | T2: +10%`);
+    console.log(`  VPD BACKTEST REPORT  |  Hold Window: ${holdDays} Trading Days  |  50% at T1 +5% (then BE stop) | 50% at T2 +10%`);
     console.log('==============================================================================================================');
-    console.log('  Note: Index Regime checked where NSE index data exists (~65d); Bhavcopy delivery covers ~50d.');
+    console.log(`  Index data: ${indexHistory.length} days | Bhavcopy delivery: ${bhavDays.size} days | Dates without index data are skipped (NoIdxData).`);
+    console.log(`  Net of ${(DEFAULT_CONFIG.roundTripCostPct * 100).toFixed(2)}% round-trip costs + ${(DEFAULT_CONFIG.slippagePct * 100).toFixed(2)}% slippage per market fill | Max ${DEFAULT_CONFIG.maxConcurrentPositions} open positions.`);
+    console.log('  WARNING: universe = TODAY\'s Nifty Midcap 150 members (survivorship bias). Few trades = no statistical evidence.');
     console.log('');
     console.log('1. STRATEGY SUMMARY');
     console.log(renderTable(SUMMARY_COLUMNS, summaryRows));
@@ -167,7 +170,7 @@ function main() {
     console.log(`2. FULL VPD TRADES (Strict + Delivery) [${vpdStrict.trades.length}]`);
     console.log(renderTable(TRADE_COLUMNS, vpdStrict.trades, 'No strict VPD delivery trades in cached Bhavcopy window.'));
     console.log('');
-    console.log(`3. STRICT VCP+PIVOT TRADES (95d Window, No Delivery Filter) [${pvStrict.trades.length}]`);
+    console.log(`3. STRICT VCP+PIVOT TRADES (${lookbackDays}d Window, No Delivery Filter) [${pvStrict.trades.length}]`);
     console.log(renderTable(TRADE_COLUMNS, pvStrict.trades, 'No strict VCP+Pivot trades in window.'));
     console.log('');
   } finally {

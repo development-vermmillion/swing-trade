@@ -1,6 +1,6 @@
 # VPD Swing Scanner (Nifty Midcap 150)
 
-High-accuracy **VCP + Pocket Pivot + Delivery Spike (VPD)** swing trading scanner for **1-week (5–10% target)** setups on **Nifty Midcap 150**, built with Node.js + built-in SQLite (`node:sqlite`).
+**VCP + Pocket Pivot + Delivery Spike (VPD)** swing trading scanner for short (up to 10 sessions, 5–10% target) setups on **Nifty Midcap 150**, built with Node.js 22 + built-in SQLite (`node:sqlite`).
 
 - **No real-time streaming / no GUI**: Syncs fresh NSE & Yahoo data only when you run/reload, and displays clean **tabular output** in your terminal (plus saves CSV & TXT reports in `reports/`).
 
@@ -13,7 +13,7 @@ npm run scan
 # Or double-click / run on Windows:
 scan.bat
 
-# Force full re-sync of Bhavcopy + 15-month history
+# Force full re-sync of Bhavcopy, index closes + 15-month history
 npm run refresh
 
 # Scan already-cached SQLite data offline (instant)
@@ -30,24 +30,32 @@ npm run web
 ### Optional Flags
 - `--capital=20000` — Total trading capital in INR (default `20000`)
 - `--risk=400` — Max INR risk per trade (default `400`, or 2% of capital)
-- `--ignore-regime` — Show 5/5 BUY signals even if Nifty Midcap 150 is below 20-EMA
+- `--ignore-regime` — Show 5/5 BUY signals even if the regime is bearish, or unknown because index data is missing
 - `--refresh` — Force re-download all Bhavcopy and Yahoo history
 - `--offline` — Use cached SQLite data without network calls
 
 ## Quantitative VPD Rules
 
-1. **Market Regime Filter:** Nifty Midcap 150 Index `Close > EMA(20)`.
+1. **Market Regime Filter:** Nifty Midcap 150 Index `Close > EMA(20)` and EMA(20) rising over 5 sessions. Missing/short index data blocks new longs (fail closed).
 2. **Trend & Fresh-Base Filter (No Extended Chasing):** `Close > SMA(50) > SMA(200)`, `SMA(200)` rising over last 20 days, `Close >= 78%` of 52-week high, **within `+6.5%` of `SMA(50)`**, `<= +12%` from 30-day low, and `<= +20%` from 60-day low.
 3. **VCP Price Contraction:** Prior 10-day range `(HH10 - LL10) / LL10 <= 7%` (and close not extended >9% above `LL10`).
 4. **Volume Dry-Up:** Prior 5-day avg volume `< 65%` of prior 50-day avg volume.
-5. **Pocket Pivot Trigger:** Green strong close (`(Close - Low) / (High - Low) >= 0.60`, `Close > PrevClose`) with volume `> Max(Red candle volume in prior 10 days)`.
-6. **Institutional Delivery Spike:** NSE Bhavcopy `DELIV_PER >= 55%` and `DELIV_QTY > 1.5x` 20-day avg delivery qty.
+5. **Pocket Pivot Trigger:** Green strong close (`(Close - Low) / (High - Low) >= 0.60`, `Close > PrevClose`) with volume `> Max(down-day volume in prior 10 days)`, where a down day closes below the previous close.
+6. **Institutional Delivery Spike:** NSE Bhavcopy `DELIV_PER >= 55%` and `DELIV_QTY > 1.5x` 20-day avg delivery qty (quantities rescaled to split-adjusted volume, so splits do not look like spikes).
 
 ## Risk & Trade Execution
-- **Entry:** Near signal day Close (skip next morning if open gaps up `> +1.5%`).
-- **Stop-Loss:** `min(LowestLow(10), Close - 1.5 * ATR(14))`.
-- **Position Size:** `min(floor(Risk / (Entry - SL)), floor(0.5 * Capital / Entry))`.
-- **Targets (1-Week Swing):** `T1 = +5%`, `T2 = +10%`.
+- **Entry:** At the **next session open**. Delivery data comes from the Bhavcopy, which NSE publishes in the evening, so a signal cannot be traded at the signal-day close. Skip if the open is above `MaxEntry` (gap-up `> +1.5%`).
+- **Stop-Loss:** `min(LowestLow(10), Close - 1.5 * ATR(14))`. Setups whose stop is more than 8% below the close are rejected (`WideSL`).
+- **Position Size:** `min(floor(Risk / (Entry - SL)), floor(0.5 * Capital / Entry))`, so at most 2 positions at a time.
+- **Exits:** Book 50% at `T1 = +5%` and move the stop to entry; exit the rest at `T2 = +10%`, at the stop, or at the close of session 10.
+
+## Data Notes
+- Prices are Yahoo's split-adjusted (not dividend-adjusted) daily bars, on the same scale as NSE Bhavcopy, so printed levels match the live chart.
+- A bar dated today is ignored until 15:45 IST, because Yahoo serves the unfinished live candle during market hours. If a stored candle's volume disagrees with the Bhavcopy for that day, its history is re-downloaded.
+- The SQLite cache (`data/`) and `reports/` are not committed. The first `npm run scan` downloads ~120 days of Bhavcopy, ~150 days of index closes and 15 months of Yahoo history, which takes a few minutes.
+
+## Backtest
+`npm run backtest` (options `--hold=N`, `--days=N`) reports trades net of 0.25% round-trip costs and 0.10% slippage per market fill, with at most 2 open positions and one per stock. Dates without index data are skipped rather than assumed bullish. Results use **today's** index members (survivorship bias) and a short window, so treat them as indicative only and validate on out-of-sample data before trading.
 
 ## Output Files
 Each scan writes:
