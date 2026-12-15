@@ -47,6 +47,19 @@ const BASE_STYLES = `
   .note { color: #444; font-size: 12px; margin-top: 10px; }
 `;
 
+// Tabs to switch between the separately scanned universes (Midcap 150 / Smallcap 100)
+function renderUniverseTabs(config, activeKey, extraQuery = '') {
+  const list = config.scanUniverses ?? [];
+  if (list.length < 2) return '';
+  const links = list
+    .map(
+      (su) =>
+        `<a class="btn${su.key === activeKey ? ' btn-active' : ''}" href="/?universe=${esc(su.key)}${extraQuery}">${esc(su.label)}</a>`
+    )
+    .join('\n    ');
+  return `<div class="actions"><strong>Universe:</strong>\n    ${links}\n  </div>`;
+}
+
 function renderPageShell({ title, body }) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -74,7 +87,10 @@ export function renderScanHtml({
   offline = false,
   syncedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
   syncNote = '',
+  universeKey = 'midcap150',
 }) {
+  const label = config.universeLabel ?? config.indexName;
+  const u = `universe=${encodeURIComponent(universeKey)}`;
   const signalHeaders = [
     { label: 'Symbol', render: (r) => r.symbol },
     { label: 'Close', align: 'right', render: (r) => fmtPrice(r.close) },
@@ -113,7 +129,7 @@ export function renderScanHtml({
 
   const signalSection =
     !scan.regime.isBullish && !ignoreRegime
-      ? `<p class="warn">BLOCKED BY MARKET REGIME (${esc(scan.regime.status)}): ${esc(scan.signals.length)} setup(s) suppressed (<a href="/?ignore_regime=1">Show anyway</a>).</p>`
+      ? `<p class="warn">BLOCKED BY MARKET REGIME (${esc(scan.regime.status)}): ${esc(scan.signals.length)} setup(s) suppressed (<a href="/?${u}&amp;ignore_regime=1">Show anyway</a>).</p>`
       : renderHtmlTable(
           signalHeaders,
           showSignals ? scan.signals : [],
@@ -121,7 +137,8 @@ export function renderScanHtml({
         );
 
   const body = `
-  <h1>VPD SWING SCANNER | 1-Week (5-10% Target) | Nifty Midcap 150</h1>
+  <h1>VPD SWING SCANNER | 1-Week (5-10% Target) | ${esc(label)}</h1>
+  ${renderUniverseTabs(config, universeKey, `&amp;offline=1${ignoreRegime ? '&amp;ignore_regime=1' : ''}`)}
   <div class="meta">
     <div><strong>Data As-Of Date:</strong> ${esc(dataDate)} | <strong>Evaluated:</strong> ${scan.evaluatedCount} stocks (Skipped: ${scan.skippedCount}) | <strong>Updated:</strong> ${esc(syncedAt)} IST ${offline ? '(Cached/Offline)' : ''}</div>
     <div><strong>Market Regime:</strong> ${esc(regimeText)}</div>
@@ -130,11 +147,11 @@ export function renderScanHtml({
   </div>
 
   <div class="actions">
-    <a class="btn btn-active" href="/">Reload &amp; Sync</a>
-    <a class="btn" href="/?offline=1">Cached View</a>
-    <a class="btn" href="/?refresh=1">Full Refresh</a>
-    <a class="btn" href="/?view=history">Recent Passed Setups</a>
-    <a class="btn" href="/?ignore_regime=${ignoreRegime ? '0' : '1'}">${ignoreRegime ? 'Apply Regime Gate' : 'Ignore Regime Gate'}</a>
+    <a class="btn btn-active" href="/?${u}">Reload &amp; Sync</a>
+    <a class="btn" href="/?${u}&amp;offline=1">Cached View</a>
+    <a class="btn" href="/?${u}&amp;refresh=1">Full Refresh</a>
+    <a class="btn" href="/?${u}&amp;view=history">Recent Passed Setups</a>
+    <a class="btn" href="/?${u}&amp;ignore_regime=${ignoreRegime ? '0' : '1'}">${ignoreRegime ? 'Apply Regime Gate' : 'Ignore Regime Gate'}</a>
   </div>
 
   <h2>1. CONFIRMED VPD BUY SIGNALS (5/5 Strict Rules Passed) [${showSignals ? scan.signals.length : 0}]</h2>
@@ -147,7 +164,7 @@ export function renderScanHtml({
 `;
 
   return renderPageShell({
-    title: `VPD Swing Scanner (${dataDate})`,
+    title: `VPD Swing Scanner - ${label} (${dataDate})`,
     body,
   });
 }
@@ -162,7 +179,10 @@ export function renderHistoryHtml({
   dataDate,
   holdDays = 10,
   lookbackDays = 95,
+  universeKey = 'midcap150',
 }) {
+  const label = config.universeLabel ?? config.indexName;
+  const u = `universe=${encodeURIComponent(universeKey)}`;
   const strictTradeHeaders = [
     { label: 'SigDate', render: (r) => r.signalDate },
     { label: 'Symbol', render: (r) => r.symbol },
@@ -194,7 +214,8 @@ export function renderHistoryHtml({
   const sortedStrict = [...strictResult.trades].reverse();
 
   const body = `
-  <h1>RECENT PASSED SETUPS | Strict VPD History | Nifty Midcap 150</h1>
+  <h1>RECENT PASSED SETUPS | Strict VPD History | ${esc(label)}</h1>
+  ${renderUniverseTabs(config, universeKey, '&amp;view=history')}
   <div class="meta">
     <div><strong>Data As-Of Date:</strong> ${esc(dataDate)} | <strong>Strict VCP+Pivot (${lookbackDays}d, ${holdDays}d Hold):</strong> ${strictResult.tradeCount} trades | <strong>WinRate:</strong> ${strictResult.winRatePct.toFixed(1)}% | <strong>PF:</strong> ${pfText} | <strong>Net PnL:</strong> INR ${pnlText}</div>
     <div><strong>Capital &amp; Risk:</strong> Capital INR ${fmtNum(config.capital)} | Risk/Trade INR ${fmtNum(config.riskPerTrade)} | 50% at T1 +5% (then BE stop) | 50% at T2 +10% | Net of costs &amp; slippage | Max ${fmtNum(config.maxConcurrentPositions)} open positions</div>
@@ -202,9 +223,9 @@ export function renderHistoryHtml({
   </div>
 
   <div class="actions">
-    <a class="btn" href="/">Reload &amp; Sync</a>
-    <a class="btn" href="/?offline=1">Cached View</a>
-    <a class="btn btn-active" href="/?view=history">Recent Passed Setups</a>
+    <a class="btn" href="/?${u}">Reload &amp; Sync</a>
+    <a class="btn" href="/?${u}&amp;offline=1">Cached View</a>
+    <a class="btn btn-active" href="/?${u}&amp;view=history">Recent Passed Setups</a>
   </div>
 
   <h2>1. STRICT VCP+PIVOT PASSED TRADES (Last ${lookbackDays} Trading Days, No Delivery Filter) [${sortedStrict.length}]</h2>
@@ -217,7 +238,7 @@ export function renderHistoryHtml({
 `;
 
   return renderPageShell({
-    title: `Recent Passed Setups (${dataDate})`,
+    title: `Recent Passed Setups - ${label} (${dataDate})`,
     body,
   });
 }

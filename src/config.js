@@ -61,8 +61,15 @@ export const DEFAULT_CONFIG = {
   atrSlMultiplier: 1.5,      // SL = min(LL10, Close - 1.5 * ATR14)
   maxSlPct: 0.08,            // Reject setups whose stop is more than 8% below entry
 
-  // Market Regime Filter (Nifty Midcap 150 Index)
+  // Scan universes: each list is scanned and reported separately, gated by its own index regime
+  scanUniverses: [
+    { key: 'midcap150', label: 'Nifty Midcap 150', indexName: 'Nifty Midcap 150' },
+    { key: 'smallcap100', label: 'Nifty Smallcap 100', indexName: 'Nifty Smallcap 100' },
+  ],
+
+  // Market Regime Filter (default index; each scan universe overrides it with its own index)
   indexName: 'Nifty Midcap 150',
+  universeLabel: 'Nifty Midcap 150',
   indexEmaPeriod: 20,
   requireRisingIndexEma: true, // Require both Close > EMA(20) and rising 5-day EMA slope
   // When index data is missing or too short, block new longs (fail closed) unless --ignore-regime.

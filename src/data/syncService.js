@@ -5,8 +5,9 @@ import {
   getMeta,
   getSymbolStats,
   getSymbolsWithVolumeMismatch,
-  getUniverse,
+  getScanUniverse,
   replaceUniverse,
+  replaceUniverseList,
   setMeta,
   upsertBhavcopyDay,
   upsertCandles,
@@ -16,13 +17,13 @@ import { getRecentWeekdays, isSessionIncomplete, toIstIsoDate } from '../utils/d
 import { mapPool } from '../utils/http.js';
 import {
   fetchBhavcopyForDate,
-  fetchIndexCloseForDate,
-  fetchNiftyMidcap150Universe,
+  fetchIndexClosesForDate,
+  fetchUniverseList,
 } from './nseFetcher.js';
 import { fetchYahooHistory } from './yahooFetcher.js';
 
 /**
- * Synchronize universe, NSE Bhavcopy delivery data, Nifty Midcap 150 index closes,
+ * Synchronize the scan universes (Midcap 150, Smallcap 100), NSE Bhavcopy delivery data, their index closes,
  * and Yahoo 15-month OHLCV history into SQLite on demand.
  */
 // Bump when the stored candle price basis changes, to force one full Yahoo re-download.
@@ -42,30 +43,49 @@ export async function syncMarketData(
     if (dropped > 0) log(`[Sync] Dropped ${dropped} unfinished intraday candle(s) for ${todayIst}.`);
   }
 
-  // 1. Universe sync (Nifty Midcap 150)
-  let universe = getUniverse(db);
+  // 1. Universe sync: every scan list (Midcap 150, Smallcap 100) is stored separately in universe_list.
+  // The legacy `universe` table keeps Midcap 150 for the backtest and older code paths.
+  const scanUniverses = config.scanUniverses ?? [
+    { key: 'midcap150', label: 'Nifty Midcap 150', indexName: config.indexName },
+  ];
   const lastUniverseSync = getMeta(db, 'universe_synced_date');
-  if (forceRefresh || universe.length === 0 || !lastUniverseSync || lastUniverseSync < todayIst) {
-    try {
-      const freshUniverse = await fetchNiftyMidcap150Universe(config.requestTimeoutMs);
-      if (freshUniverse.length > 0) {
-        replaceUniverse(db, freshUniverse);
-        setMeta(db, 'universe_synced_date', todayIst);
-        universe = getUniverse(db);
-        log(`[Sync] Universe: ${universe.length} Nifty Midcap 150 stocks loaded.`);
+  const universeStale = forceRefresh || !lastUniverseSync || lastUniverseSync < todayIst;
+  const listsBySymbol = new Map();
+  for (const su of scanUniverses) {
+    let list = getScanUniverse(db, su.key);
+    const listSynced = getMeta(db, `universe_synced_date:${su.key}`);
+    if (universeStale || list.length === 0 || !listSynced || listSynced < todayIst) {
+      try {
+        const fresh = await fetchUniverseList(su.key, config.requestTimeoutMs);
+        if (fresh.length > 0) {
+          replaceUniverseList(db, su.key, fresh);
+          if (su.key === 'midcap150') replaceUniverse(db, fresh);
+          setMeta(db, `universe_synced_date:${su.key}`, todayIst);
+          list = getScanUniverse(db, su.key);
+          log(`[Sync] Universe: ${list.length} ${su.label} stocks loaded.`);
+        }
+      } catch (err) {
+        if (list.length === 0) {
+          log(`[Sync] ${su.label} list fetch failed (${err.message}); this scan will be empty until it succeeds.`);
+        } else {
+          log(`[Sync] ${su.label} list fetch skipped (${err.message}); using cached ${list.length} stocks.`);
+        }
       }
-    } catch (err) {
-      if (universe.length === 0) throw err;
-      log(`[Sync] Universe fetch skipped (${err.message}); using cached ${universe.length} stocks.`);
     }
+    for (const u of list) if (!listsBySymbol.has(u.symbol)) listsBySymbol.set(u.symbol, u);
   }
+  if (listsBySymbol.size === 0) throw new Error('No scan universe could be loaded (constituent list download failed).');
+  setMeta(db, 'universe_synced_date', todayIst);
+  const universe = [...listsBySymbol.values()];
   const universeSet = new Set(universe.map((u) => u.symbol));
   // Keep storing delivery rows for research lists too (e.g. the list from `npm run history`)
   const bhavSymbols = new Set(universeSet);
   for (const r of db.prepare('SELECT DISTINCT symbol FROM universe_list').all()) bhavSymbols.add(r.symbol);
 
-  // 2. NSE Index closes (Nifty Midcap 150) for Market Regime EMA(20)
-  const existingIndexDates = new Set(getIndexDates(db, config.indexName));
+  // 2. NSE Index closes for each scan universe's Market Regime EMA(20), read from one daily file
+  const indexNames = [...new Set(scanUniverses.map((su) => su.indexName ?? config.indexName))];
+  const indexDateSets = indexNames.map((n) => new Set(getIndexDates(db, n)));
+  const hasAllIndices = (d) => indexDateSets.every((set) => set.has(d));
   const indexCandidates = getRecentWeekdays(config.indexHistoryDays + 25, todayIst);
   const indexToFetch = [];
   let collectedIndex = 0;
@@ -73,31 +93,30 @@ export async function syncMarketData(
   for (const d of indexCandidates) {
     // Stop once cached + queued dates cover the target (queued holidays simply return nothing)
     if (!forceRefresh && collectedIndex + indexToFetch.length >= config.indexHistoryDays) break;
-    if (existingIndexDates.has(d) && !forceRefresh) {
+    if (hasAllIndices(d) && !forceRefresh) {
       collectedIndex++;
       continue;
     }
     indexToFetch.push(d);
   }
 
-  // Only fetch missing recent dates up to needed count
   if (indexToFetch.length > 0) {
     let addedIndex = 0;
     const fetched = await mapPool(indexToFetch, config.fetchConcurrency, async (d) => {
       try {
-        return await fetchIndexCloseForDate(d, config.indexName, config.requestTimeoutMs);
+        return await fetchIndexClosesForDate(d, indexNames, config.requestTimeoutMs);
       } catch {
         return null;
       }
     });
-    for (const row of fetched) {
-      if (row) {
-        upsertIndexDay(db, row);
+    for (const rows of fetched) {
+      if (rows && rows.length > 0) {
+        for (const row of rows) upsertIndexDay(db, row);
         addedIndex++;
       }
     }
     if (addedIndex > 0) {
-      log(`[Sync] Index (${config.indexName}): synced ${addedIndex} day(s).`);
+      log(`[Sync] Index (${indexNames.join(', ')}): synced ${addedIndex} day(s).`);
     }
   }
 

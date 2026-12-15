@@ -1,9 +1,10 @@
 import http from 'node:http';
 import { DEFAULT_CONFIG } from './config.js';
 import { syncMarketData } from './data/syncService.js';
-import { loadScanInputs, openDatabase } from './db/database.js';
+import { openDatabase } from './db/database.js';
 import { findRecentDeliverySetups, runHistoricalBacktest } from './engine/backtester.js';
 import { runVpdScan } from './engine/vpdScanner.js';
+import { loadUniverseInputs, selectScanUniverses } from './scanRunner.js';
 import { renderHistoryHtml, renderScanHtml } from './web/renderHtml.js';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -62,7 +63,18 @@ const server = http.createServer(async (req, res) => {
         ? Math.round(capital * 0.02)
         : DEFAULT_CONFIG.riskPerTrade;
 
-  const config = { ...DEFAULT_CONFIG, capital, riskPerTrade };
+  const baseConfig = { ...DEFAULT_CONFIG, capital, riskPerTrade };
+  // Each universe (Midcap 150 / Smallcap 100) is a separate page; default is the first one.
+  let su;
+  try {
+    [su] = selectScanUniverses(baseConfig, url.searchParams.get('universe') || baseConfig.scanUniverses[0].key);
+  } catch (err) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(err.message);
+    return;
+  }
+  const universeKey = su.key;
+  const config = baseConfig;
   const db = openDatabase(config.dbPath);
 
   try {
@@ -77,11 +89,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    const { universe, candlesBySymbol, deliveryBySymbol, indexHistory } = loadScanInputs(
-      db,
-      config.indexName,
-      { marketCloseIst: config.marketCloseIst }
-    );
+    const { scanConfig, universe, candlesBySymbol, deliveryBySymbol, indexHistory } = loadUniverseInputs(db, config, su);
 
     if (view === 'history') {
       const lookbackDays = 95;
@@ -91,7 +99,7 @@ const server = http.createServer(async (req, res) => {
         candlesBySymbol,
         deliveryBySymbol,
         indexHistory,
-        config,
+        config: scanConfig,
         lookbackDays,
         holdDays,
         requireDelivery: false,
@@ -101,17 +109,18 @@ const server = http.createServer(async (req, res) => {
         universe,
         candlesBySymbol,
         deliveryBySymbol,
-        config,
+        config: scanConfig,
         lookbackDays: 45,
       });
       const dataDate = indexHistory.at(-1)?.date || 'N/A';
       const html = renderHistoryHtml({
         strictResult,
         deliverySetups,
-        config,
+        config: scanConfig,
         dataDate,
         holdDays,
         lookbackDays,
+        universeKey,
       });
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -126,7 +135,7 @@ const server = http.createServer(async (req, res) => {
       candlesBySymbol,
       deliveryBySymbol,
       indexHistory,
-      config,
+      config: scanConfig,
     });
 
     const dataDate =
@@ -139,12 +148,13 @@ const server = http.createServer(async (req, res) => {
     const showSignals = scan.regime.isBullish || ignoreRegime;
     const html = renderScanHtml({
       scan,
-      config,
+      config: scanConfig,
       dataDate,
       showSignals,
       ignoreRegime,
       offline,
       syncNote,
+      universeKey,
     });
 
     res.writeHead(200, {

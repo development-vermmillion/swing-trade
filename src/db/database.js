@@ -312,3 +312,13 @@ export function loadScanInputs(
   const indexHistory = getIndexHistory(db, indexName).filter((r) => isUsable(r.date));
   return { universe, candlesBySymbol, deliveryBySymbol, indexHistory };
 }
+
+/**
+ * Stocks of one scan universe (e.g. 'midcap150', 'smallcap100'), as stored by the daily sync.
+ * Midcap 150 falls back to the legacy `universe` table for caches synced before separate lists existed.
+ */
+export function getScanUniverse(db, key) {
+  const list = getUniverseList(db, key);
+  if (list.length === 0 && key === 'midcap150') return getUniverse(db);
+  return list;
+}

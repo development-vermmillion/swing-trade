@@ -1,8 +1,17 @@
-# VPD Swing Scanner (Nifty Midcap 150)
+# VPD Swing Scanner (Nifty Midcap 150 + Nifty Smallcap 100, scanned separately)
 
-**VCP + Pocket Pivot + Delivery Spike (VPD)** swing trading scanner for short (up to 10 sessions, 5–10% target) setups on **Nifty Midcap 150**, built with Node.js 22 + built-in SQLite (`node:sqlite`).
+**VCP + Pocket Pivot + Delivery Spike (VPD)** swing trading scanner for short (up to 10 sessions, 5–10% target) setups on **Nifty Midcap 150** and **Nifty Smallcap 100**, built with Node.js 22 + built-in SQLite (`node:sqlite`).
 
 - **No real-time streaming / no GUI**: Syncs fresh NSE & Yahoo data only when you run/reload, and displays clean **tabular output** in your terminal (plus saves CSV & TXT reports in `reports/`).
+
+## Two Separate Scans
+Midcap 150 and Smallcap 100 are never merged. Each list is scanned on its own, with its own market regime gate (Midcap 150 uses the Nifty Midcap 150 index, Smallcap 100 uses the Nifty Smallcap 100 index), and gets its own tables and report files:
+
+- Terminal: two blocks, first Nifty Midcap 150, then Nifty Smallcap 100. `--universe=midcap150` or `--universe=smallcap100` runs only one.
+- `reports/latest_scan_midcap150.txt|.html`, `latest_signals_midcap150.csv`, `latest_watchlist_midcap150.csv`, and the same with `smallcap100`. `reports/latest_scan.txt` holds both blocks.
+- Web view: a Universe switch at the top (`/?universe=midcap150` or `/?universe=smallcap100`).
+
+Position sizes in each list assume the full capital, so if both lists show signals on the same day, pick which ones to take.
 
 ## Quick Start
 
@@ -28,6 +37,7 @@ npm run web
 ```
 
 ### Optional Flags
+- `--universe=midcap150|smallcap100` — Scan just one list (default: both, shown separately)
 - `--capital=20000` — Total trading capital in INR (default `20000`)
 - `--risk=400` — Max INR risk per trade (default `400`, or 2% of capital)
 - `--ignore-regime` — Show 5/5 BUY signals even if the regime is bearish, or unknown because index data is missing
@@ -36,7 +46,7 @@ npm run web
 
 ## Quantitative VPD Rules
 
-1. **Market Regime Filter:** Nifty Midcap 150 Index `Close > EMA(20)` and EMA(20) rising over 5 sessions. Missing/short index data blocks new longs (fail closed).
+1. **Market Regime Filter:** The list's own index (Nifty Midcap 150 or Nifty Smallcap 100) `Close > EMA(20)` and EMA(20) rising over 5 sessions. Missing/short index data blocks new longs (fail closed).
 2. **Trend & Fresh-Base Filter (No Extended Chasing):** `Close > SMA(50) > SMA(200)`, `SMA(200)` rising over last 20 days, `Close >= 78%` of 52-week high, **within `+6.5%` of `SMA(50)`**, `<= +12%` from 30-day low, and `<= +20%` from 60-day low.
 3. **VCP Price Contraction:** Prior 10-day range `(HH10 - LL10) / LL10 <= 7%` (and close not extended >9% above `LL10`).
 4. **Volume Dry-Up:** Prior 5-day avg volume `< 65%` of prior 50-day avg volume.
@@ -53,7 +63,7 @@ npm run web
 - Prices are Yahoo's split-adjusted (not dividend-adjusted) daily bars, on the same scale as NSE Bhavcopy, so printed levels match the live chart.
 - The scan only uses days up to the latest published NSE Bhavcopy (it appears in the evening). A newer Yahoo bar, even after 15:45, is held back until that day's Bhavcopy exists, so price, delivery and index always describe the same settled day.
 - A bar dated today is ignored until 15:45 IST, because Yahoo serves the unfinished live candle during market hours. If a stored candle's volume disagrees with the Bhavcopy for that day, its history is re-downloaded.
-- The SQLite cache (`data/`) and `reports/` are not committed. The first `npm run scan` downloads ~120 days of Bhavcopy, ~150 days of index closes and 15 months of Yahoo history, which takes a few minutes.
+- The SQLite cache (`data/`) and `reports/` are not committed. The first `npm run scan` downloads ~120 days of Bhavcopy, ~150 days of index closes and 15 months of Yahoo history for ~250 stocks, which takes a few minutes.
 
 ## Backtest
 `npm run backtest` (options `--hold=N`, `--days=N`) reports trades net of 0.25% round-trip costs and 0.10% slippage per market fill, with at most 2 open positions and one per stock. Dates without index data are skipped rather than assumed bullish. Results use **today's** index members (survivorship bias) and a short window, so treat them as indicative only and validate on out-of-sample data before trading.

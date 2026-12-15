@@ -1,7 +1,7 @@
 {
   "name": "vpd-swing-scanner",
   "version": "1.0.0",
-  "description": "High-accuracy VCP + Pocket Pivot + Delivery Spike (VPD) swing trading scanner for NSE Nifty Midcap 150",
+  "description": "High-accuracy VCP + Pocket Pivot + Delivery Spike (VPD) swing trading scanner for NSE Nifty Midcap 150 and Nifty Smallcap 100 (scanned separately)",
   "type": "module",
   "scripts": {
     "scan": "node src/cli.js",
